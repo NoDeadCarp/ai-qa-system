@@ -195,7 +195,7 @@ def remap_answer(
             if not screen_text:
                 continue
             processed_screen = _preprocess(screen_text)
-            score = fuzz.partial_ratio(processed_bank, processed_screen)
+            score = fuzz.ratio(processed_bank, processed_screen)
             if score > best_score:
                 best_score = score
                 best_label = screen_label
