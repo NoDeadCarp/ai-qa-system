@@ -37,7 +37,7 @@ _RE_ANSWER_CLEAN = re.compile(r'[、，,\s]+')
 # 匹配选项分隔标记：A、 B、 C、 D、 或 A. B, 等
 #   也支持 E、 F、 等扩展选项，防止有5+选项的情况
 #   group(1) = 选项字母, group(2) = 分隔符（、或.或,）
-_RE_OPTION_SPLIT = re.compile(r'([A-E])[、，,．.]')
+_RE_OPTION_SPLIT = re.compile(r'([A-G])[、，,．.]')
 
 # 用于识别"对/错"判断选项
 _JUDGE_PAIRS = [
