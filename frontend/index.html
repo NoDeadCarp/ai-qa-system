@@ -415,6 +415,14 @@
       </label>
     </div>
     <div id="uploadMsg" style="margin-top:8px;font-size:.85rem;"></div>
+    <details style="margin-top:12px;">
+      <summary style="cursor:pointer;font-weight:600;color:var(--primary);user-select:none;">📝 追加题目（粘贴考试结果）</summary>
+      <textarea id="examResultInput" style="width:100%;box-sizing:border-box;margin-top:8px;min-height:200px;border:2px solid var(--border);border-radius:8px;padding:12px;font-family:monospace;font-size:.85rem;resize:vertical;" placeholder="在此粘贴考试结果文本...&#10;&#10;格式示例：&#10;1&#10;题目文本...&#10;1分/1分&#10;A、选项A内容&#10;B、选项B内容&#10;提交答案：C&#10;正确答案：C"></textarea>
+      <button class="btn btn-sm btn-primary" id="appendBtn" onclick="appendQuestions()" style="margin-top:8px;">
+        ➕ 追加到题库
+      </button>
+      <div id="appendMsg" style="margin-top:8px;font-size:.85rem;"></div>
+    </details>
   </div>
 
   <!-- 题库预览 -->
@@ -675,6 +683,43 @@ async function uploadBank() {
     msg.innerHTML = `<span style="color:#dc2626;">❌ 上传失败: ${escapeHtml(err.message)}</span>`;
   }
   fileInput.value = '';
+}
+
+// ── 追加考试结果题目 ──
+async function appendQuestions() {
+  const input = $('examResultInput');
+  const btn = $('appendBtn');
+  const msg = $('appendMsg');
+  const text = input.value.trim();
+
+  if (!text) { toast('请粘贴考试结果文本'); return; }
+
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> 追加中...';
+  msg.innerHTML = '<span style="color:#d97706;">⏳ 正在解析并追加...</span>';
+
+  try {
+    const res = await fetch(`${API}/append-questions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    const d = await res.json();
+    if (d.success) {
+      msg.innerHTML = `<span style="color:#059669;">✅ ${escapeHtml(d.message)}</span>`;
+      input.value = '';
+      toast(`已追加 ${d.appended} 题`, 'success');
+      loadBankInfo();
+      loadQuestionList();
+    } else {
+      msg.innerHTML = `<span style="color:#dc2626;">❌ ${escapeHtml(d.detail || d.message || '追加失败')}</span>`;
+    }
+  } catch (err) {
+    msg.innerHTML = `<span style="color:#dc2626;">❌ 请求失败: ${escapeHtml(err.message)}</span>`;
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '➕ 追加到题库';
+  }
 }
 
 // ── 处理日志轮询 ──

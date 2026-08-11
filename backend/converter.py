@@ -277,6 +277,114 @@ def convert_xlsx(source_path: str, output_path: str) -> tuple[int, int, list[str
     return success_count, skip_count, warnings
 
 
+# ─── 考试结果文本解析 ────────────────────────────────────────
+
+def parse_exam_result(text: str) -> list[dict]:
+    """
+    解析考试结果文本，提取题目、选项、答案。
+
+    输入格式（每道题）:
+        {题号}
+        {题目文本}
+        {得分}分/{满分}分
+        A、{选项A}
+        B、{选项B}
+        ...
+        提交答案：{用户答案}
+        正确答案：{正确答案}
+
+    支持单选、多选（答案如 "A、B、C"）、判断。
+
+    返回:
+        [{"question": "...", "options": {...}, "answer": "C", "question_type": "单选"}, ...]
+    """
+    if not text or not text.strip():
+        return []
+
+    # 按题号行分块：题号是独占一行的纯数字
+    blocks = re.split(r'\n(?=\d+\n)', text.strip())
+    results: list[dict] = []
+
+    for block in blocks:
+        block = block.strip()
+        if not block:
+            continue
+
+        parsed = _parse_one_exam_block(block)
+        if parsed and parsed.get("question") and parsed.get("answer"):
+            results.append(parsed)
+
+    return results
+
+
+def _parse_one_exam_block(block: str) -> dict | None:
+    """解析单个题目的文本块"""
+    lines = block.split('\n')
+
+    # 第一行是题号
+    if not lines or not lines[0].strip().isdigit():
+        return None
+
+    # 找到得分行（格式: X分/X分）
+    score_idx = None
+    for i, line in enumerate(lines[1:], 1):
+        if re.match(r'\d+分/\d+分', line.strip()):
+            score_idx = i
+            break
+
+    if score_idx is None:
+        return None
+
+    # 题目文本：题号行和得分行之间的所有行
+    question_lines = lines[1:score_idx]
+    question_text = '\n'.join(line.strip() for line in question_lines if line.strip()).strip()
+
+    # 选项和答案：得分行之后
+    options: dict[str, str] = {}
+    answer = ""
+    answer_raw = ""
+
+    for line in lines[score_idx + 1:]:
+        line = line.strip()
+        if not line:
+            continue
+
+        # 正确答案行
+        if line.startswith('正确答案：') or line.startswith('正确答案:'):
+            answer_raw = line.split('：', 1)[-1].split(':', 1)[-1].strip()
+            # 清洗分隔符: "A、B、C" → "ABC"
+            answer = _RE_ANSWER_CLEAN.sub('', answer_raw).upper()
+        # 提交答案行（忽略，只看正确答案）
+        elif line.startswith('提交答案：') or line.startswith('提交答案:'):
+            pass
+        # 选项行
+        else:
+            m = _RE_OPTION_SPLIT.match(line)
+            if m:
+                letter = m.group(1).upper()
+                # 内容从分隔符之后开始，到行尾
+                # 先尝试用 split 方式
+                opt_text = line[m.end():].strip()
+                # 也兼容没有分隔符的情况（如 "A 选项内容"）
+                if not opt_text and len(line) > 1:
+                    opt_text = line[1:].strip().lstrip('、，,．.')
+                if opt_text and letter not in options:
+                    options[letter] = opt_text
+
+    if not question_text or not answer:
+        return None
+
+    # 推断题型
+    question_type = _infer_type(options, answer)
+
+    return {
+        "question": question_text,
+        "options": options,
+        "answer": answer,
+        "question_type": question_type,
+    }
+
+
 # ─── 预览功能 ──────────────────────────────────────────────────
 
 def preview_parse(raw_text: str):

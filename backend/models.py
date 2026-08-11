@@ -77,3 +77,16 @@ class HealthResponse(BaseModel):
     status: str = Field(..., description="服务状态")
     question_count: int = Field(..., description="已加载题目数量")
     question_types: list[str] = Field(..., description="题型分布")
+
+
+class AppendQuestionsRequest(BaseModel):
+    """追加试题请求"""
+    text: str = Field(..., min_length=1, description="考试结果文本")
+
+
+class AppendQuestionsResponse(BaseModel):
+    """追加试题响应"""
+    success: bool = Field(..., description="是否成功")
+    appended: int = Field(default=0, description="成功追加的题目数量")
+    total: int = Field(default=0, description="题库总题目数")
+    message: str = Field(default="", description="结果描述")

@@ -20,13 +20,15 @@ from fastapi.responses import FileResponse
 from loader import load_question_bank
 from matcher import match_question, remap_answer
 from ocr_cleaner import clean_ocr_text, extract_options
-from converter import convert_xlsx
+from converter import convert_xlsx, parse_exam_result
 from models import (
     MatchRequest,
     MatchResult,
     MatchFail,
     QuestionListResponse,
     HealthResponse,
+    AppendQuestionsRequest,
+    AppendQuestionsResponse,
 )
 
 # ─── 日志配置 ──────────────────────────────────────────────────
@@ -97,13 +99,15 @@ else:
 
 question_bank: list = []
 _active_bank_file: str = ""  # 当前加载的题库文件名
+_current_bank_path: Path | None = None  # 当前题库文件完整路径
 
 
 def _reload_bank(file_path: Path) -> int:
     """重新加载题库，返回题目数量"""
-    global question_bank, _active_bank_file
+    global question_bank, _active_bank_file, _current_bank_path
     question_bank = load_question_bank(str(file_path))
     _active_bank_file = file_path.name
+    _current_bank_path = file_path
     count = len(question_bank)
     logger.info("[题库] 加载: %s (%d 题)", file_path.name, count)
     return count
@@ -220,6 +224,97 @@ async def upload_bank(file: UploadFile = File(...)):
         if tmp_path.exists():
             tmp_path.unlink()
         raise HTTPException(status_code=400, detail=f"题库处理失败: {e}")
+
+
+@app.post("/api/append-questions", response_model=AppendQuestionsResponse)
+async def append_questions(request: AppendQuestionsRequest):
+    """
+    追加题目接口：
+    接收考试结果文本，解析后追加到当前题库 xlsx 文件。
+    支持单选、多选、判断三种题型。
+    """
+    if not _current_bank_path:
+        # 尝试找一下已有的题库文件
+        for name in ("converted_bank.xlsx", "question_bank.xlsx"):
+            candidate = DATA_DIR / name
+            if candidate.exists():
+                _reload_bank(candidate)
+                break
+    if not _current_bank_path:
+        raise HTTPException(status_code=503, detail="请先上传题库文件")
+
+    raw_text = request.text.strip()
+    if not raw_text:
+        raise HTTPException(status_code=400, detail="请输入有效的考试结果文本")
+
+    # 解析文本
+    parsed = parse_exam_result(raw_text)
+    if not parsed:
+        raise HTTPException(status_code=400, detail="未能从文本中解析出题目，请检查格式")
+
+    target = _current_bank_path
+
+    # 追加到 xlsx
+    from openpyxl import load_workbook
+
+    # 先备份原文件
+    backup = target.parent / f"_backup_{target.name}"
+    if target.exists():
+        shutil.copy(str(target), str(backup))
+
+    try:
+        if target.exists():
+            wb = load_workbook(str(target))
+            ws = wb.active
+        else:
+            from openpyxl import Workbook
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "题库"
+            ws.append(["题型", "题目", "选项A", "选项B", "选项C", "选项D",
+                        "选项E", "选项F", "选项G", "答案"])
+
+        appended = 0
+        for p in parsed:
+            opt = p.get("options", {})
+            ws.append([
+                p["question_type"],
+                p["question"],
+                opt.get("A", ""),
+                opt.get("B", ""),
+                opt.get("C", ""),
+                opt.get("D", ""),
+                opt.get("E", ""),
+                opt.get("F", ""),
+                opt.get("G", ""),
+                p["answer"],
+            ])
+            appended += 1
+
+        wb.save(str(target))
+        wb.close()
+
+        # 重新加载题库
+        total = _reload_bank(target)
+
+        # 删除备份
+        if backup.exists():
+            backup.unlink()
+
+        logger.info("[追加] 成功追加 %d 题，题库共 %d 题", appended, total)
+        return AppendQuestionsResponse(
+            success=True,
+            appended=appended,
+            total=total,
+            message=f"成功追加 {appended} 题，题库共 {total} 题",
+        )
+
+    except Exception as e:
+        # 恢复备份
+        if backup.exists():
+            shutil.move(str(backup), str(target))
+            _reload_bank(target)
+        raise HTTPException(status_code=400, detail=f"追加失败: {e}")
 
 
 @app.post("/api/match-web", response_model=MatchResult | MatchFail)
