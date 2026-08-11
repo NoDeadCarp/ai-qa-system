@@ -246,7 +246,7 @@ async def match_web(request: MatchRequest):
         screen_opts = request.screen_options
 
     t0 = time.time()
-    result = match_question(question_text, question_bank)
+    result = match_question(question_text, question_bank, match_threshold=90.0)
     elapsed = (time.time() - t0) * 1000
     result.extracted_options = screen_opts
 

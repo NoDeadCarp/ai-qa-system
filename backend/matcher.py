@@ -60,6 +60,7 @@ MAX_SUGGESTIONS = 3
 def match_question(
     input_text: str,
     question_bank: list[QuestionItem],
+    match_threshold: float = MATCH_THRESHOLD,
 ) -> MatchResult | MatchFail:
     """
     在题库中查找与输入文本最匹配的题目。
@@ -127,14 +128,14 @@ def match_question(
     scored.sort(key=lambda x: x[1], reverse=True)
     best_item, best_score = scored[0]
 
-    if best_score < MATCH_THRESHOLD:
+    if best_score < match_threshold:
         raw_suggestions = [
             f"[{s.question_type}] {s.question[:50]}..."
             if len(s.question) > 50 else f"[{s.question_type}] {s.question}"
             for s, _ in scored[:MAX_SUGGESTIONS]
         ]
         return MatchFail(
-            message=f"最相似题目仅 {best_score:.0f}% 匹配，低于阈值 {MATCH_THRESHOLD:.0f}%",
+            message=f"最相似题目仅 {best_score:.0f}% 匹配，低于阈值 {match_threshold:.0f}%",
             suggestion_1=raw_suggestions[0] if len(raw_suggestions) > 0 else "",
             suggestion_2=raw_suggestions[1] if len(raw_suggestions) > 1 else "",
             suggestion_3=raw_suggestions[2] if len(raw_suggestions) > 2 else "",
