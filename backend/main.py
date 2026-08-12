@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse
 from loader import load_question_bank
 from matcher import match_question, remap_answer
 from ocr_cleaner import clean_ocr_text, extract_options
-from converter import convert_xlsx, parse_exam_result
+from converter import convert_xlsx, parse_exam_result, is_section_header
 from models import (
     MatchRequest,
     MatchResult,
@@ -116,11 +116,10 @@ def _reload_bank(file_path: Path) -> int:
 @app.on_event("startup")
 async def startup():
     """服务启动时加载题库"""
-    global question_bank, _active_bank_file
+    global question_bank
     if BANK_FILE.exists():
         try:
-            question_bank = load_question_bank(str(BANK_FILE))
-            _active_bank_file = BANK_FILE.name
+            _reload_bank(BANK_FILE)
             print(f"[OK] 题库加载成功: {len(question_bank)} 道题  ({BANK_FILE.name})")
         except Exception as e:
             print(f"[ERROR] 题库加载失败: {e}")
@@ -160,6 +159,174 @@ async def bank_info():
         "question_types": types,
         "loaded": len(question_bank) > 0,
     }
+
+
+@app.get("/api/download-bank")
+async def download_bank():
+    """下载当前题库 xlsx 文件"""
+    if not _current_bank_path or not _current_bank_path.exists():
+        raise HTTPException(status_code=404, detail="题库文件不存在，请先上传题库")
+    return FileResponse(
+        str(_current_bank_path),
+        filename=_active_bank_file or "question_bank.xlsx",
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+@app.post("/api/dedup-bank")
+async def dedup_bank():
+    """
+    题库去重：题目文本相似度 >= 90% 视为重复，保留第一条，删除后续重复项。
+    去重后重写 xlsx 并重新加载。
+    """
+    if not question_bank:
+        raise HTTPException(status_code=503, detail="题库为空")
+    if not _current_bank_path:
+        raise HTTPException(status_code=503, detail="题库文件未找到")
+
+    from rapidfuzz import fuzz
+    from matcher import _preprocess
+
+    DEDUP_THRESHOLD = 90.0
+
+    n = len(question_bank)
+    removed: list[dict] = []
+    keep_indices: set[int] = set(range(n))
+
+    for i in range(n):
+        if i not in keep_indices:
+            continue
+        processed_i = _preprocess(question_bank[i].question)
+        for j in range(i + 1, n):
+            if j not in keep_indices:
+                continue
+            processed_j = _preprocess(question_bank[j].question)
+            score = fuzz.ratio(processed_i, processed_j)
+            if score >= DEDUP_THRESHOLD:
+                removed.append({
+                    "kept": question_bank[i].question[:60],
+                    "removed": question_bank[j].question[:60],
+                    "similarity": score,
+                })
+                keep_indices.discard(j)
+
+    dup_count = len(removed)
+    if dup_count == 0:
+        return {"success": True, "removed_count": 0, "total": n, "removed_items": []}
+
+    # 保留未被标记为重复的题目
+    kept_items = [question_bank[i] for i in sorted(keep_indices)]
+
+    # 重写 xlsx
+    from openpyxl import Workbook, load_workbook
+
+    headers = ["题型", "题目", "选项A", "选项B", "选项C", "选项D",
+               "选项E", "选项F", "选项G", "答案"]
+
+    # 备份
+    backup = _current_bank_path.parent / f"_backup_{_current_bank_path.name}"
+    shutil.copy(str(_current_bank_path), str(backup))
+
+    try:
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "题库"
+        ws.append(headers)
+        for q in kept_items:
+            ws.append([
+                q.question_type, q.question,
+                q.option_a, q.option_b, q.option_c, q.option_d,
+                q.option_e, q.option_f, q.option_g, q.answer,
+            ])
+        wb.save(str(_current_bank_path))
+        wb.close()
+
+        total = _reload_bank(_current_bank_path)
+        if backup.exists():
+            backup.unlink()
+
+        logger.info("[去重] 删除 %d 条重复，题库共 %d 题", dup_count, total)
+        return {
+            "success": True,
+            "removed_count": dup_count,
+            "total": total,
+            "removed_items": removed,
+        }
+    except Exception as e:
+        if backup.exists():
+            shutil.move(str(backup), str(_current_bank_path))
+            _reload_bank(_current_bank_path)
+        raise HTTPException(status_code=400, detail=f"去重失败: {e}")
+
+
+@app.post("/api/clean-bank")
+async def clean_bank():
+    """
+    题库净化：过滤掉 section 标题行（如"一、单选题""三、判断题"等）和空答案题目。
+    净化后重写 xlsx 并重新加载。
+    """
+    if not question_bank:
+        raise HTTPException(status_code=503, detail="题库为空")
+    if not _current_bank_path:
+        raise HTTPException(status_code=503, detail="题库文件未找到")
+
+    removed: list[str] = []
+    kept_items = []
+
+    for q in question_bank:
+        # 过滤 section 标题
+        if is_section_header(q.question):
+            removed.append(f"[标题] {q.question[:60]}")
+            continue
+        # 过滤无答案题目
+        if not q.answer or q.answer == "未知":
+            removed.append(f"[无答案] {q.question[:60]}")
+            continue
+        kept_items.append(q)
+
+    removed_count = len(removed)
+    if removed_count == 0:
+        return {"success": True, "removed_count": 0, "total": len(question_bank), "removed_items": []}
+
+    # 重写 xlsx
+    from openpyxl import Workbook
+
+    headers = ["题型", "题目", "选项A", "选项B", "选项C", "选项D",
+               "选项E", "选项F", "选项G", "答案"]
+
+    backup = _current_bank_path.parent / f"_backup_{_current_bank_path.name}"
+    shutil.copy(str(_current_bank_path), str(backup))
+
+    try:
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "题库"
+        ws.append(headers)
+        for q in kept_items:
+            ws.append([
+                q.question_type, q.question,
+                q.option_a, q.option_b, q.option_c, q.option_d,
+                q.option_e, q.option_f, q.option_g, q.answer,
+            ])
+        wb.save(str(_current_bank_path))
+        wb.close()
+
+        total = _reload_bank(_current_bank_path)
+        if backup.exists():
+            backup.unlink()
+
+        logger.info("[净化] 删除 %d 条，题库共 %d 题", removed_count, total)
+        return {
+            "success": True,
+            "removed_count": removed_count,
+            "total": total,
+            "removed_items": removed,
+        }
+    except Exception as e:
+        if backup.exists():
+            shutil.move(str(backup), str(_current_bank_path))
+            _reload_bank(_current_bank_path)
+        raise HTTPException(status_code=400, detail=f"净化失败: {e}")
 
 
 @app.post("/api/upload-bank")

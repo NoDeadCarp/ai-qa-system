@@ -312,7 +312,9 @@ def parse_exam_result(text: str) -> list[dict]:
 
         parsed = _parse_one_exam_block(block)
         if parsed and parsed.get("question") and parsed.get("answer"):
-            results.append(parsed)
+            # 过滤 section 标题行
+            if not is_section_header(parsed["question"]):
+                results.append(parsed)
 
     return results
 
@@ -383,6 +385,38 @@ def _parse_one_exam_block(block: str) -> dict | None:
         "answer": answer,
         "question_type": question_type,
     }
+
+
+# ─── 题库净化 ──────────────────────────────────────────────────
+
+# 匹配 section 标题行（非真实题目）
+_RE_SECTION_HEADER = re.compile(
+    r'^[\s]*'
+    r'(?:[一二三四五六七八九十\d]+[、，,.\s:：]*)?'  # 可选的数字前缀：一、1、
+    r'(?:单[项]?选|多[项]?选|判断)'
+    r'[题]*[\s]*$',
+)
+
+# 常见 section 关键词（整行只有这些的视为标题行）
+_SECTION_KEYWORDS = {
+    "单选题", "单项选择题",
+    "多选题", "多项选择题", "不定项选择",
+    "判断题",
+}
+
+
+def is_section_header(text: str) -> bool:
+    """判断文本是否是一个 section 标题而非真实题目"""
+    if not text or not text.strip():
+        return True
+    t = text.strip()
+    # 纯 section 关键词
+    if t in _SECTION_KEYWORDS:
+        return True
+    # 匹配 section 标题正则
+    if _RE_SECTION_HEADER.match(t):
+        return True
+    return False
 
 
 # ─── 预览功能 ──────────────────────────────────────────────────

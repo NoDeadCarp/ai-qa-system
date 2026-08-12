@@ -413,6 +413,9 @@
         📤 上传题库
         <input type="file" id="bankFileInput" accept=".xlsx" style="display:none;" onchange="uploadBank()">
       </label>
+      <button class="btn btn-sm btn-primary" onclick="downloadBank()">📥 下载题库</button>
+      <button class="btn btn-sm btn-primary" onclick="dedupBank()" style="background:#dc2626;">🔧 去重</button>
+      <button class="btn btn-sm btn-primary" onclick="cleanBank()" style="background:#d97706;">🧹 净化</button>
     </div>
     <div id="uploadMsg" style="margin-top:8px;font-size:.85rem;"></div>
     <details style="margin-top:12px;">
@@ -683,6 +686,80 @@ async function uploadBank() {
     msg.innerHTML = `<span style="color:#dc2626;">❌ 上传失败: ${escapeHtml(err.message)}</span>`;
   }
   fileInput.value = '';
+}
+
+// ── 下载题库 ──
+function downloadBank() {
+  const a = document.createElement('a');
+  a.href = `${API}/download-bank`;
+  a.download = '';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+// ── 去重 ──
+async function dedupBank() {
+  if (!confirm('确定要对题库进行去重吗？\n\n题目文本相似度 ≥ 90% 将被视为重复，保留第一条，删除后续重复项。\n\n建议先去重前下载题库备份。')) return;
+
+  const msg = $('uploadMsg');
+  msg.innerHTML = '<span style="color:#d97706;">⏳ 正在去重...</span>';
+
+  try {
+    const res = await fetch(`${API}/dedup-bank`, { method: 'POST' });
+    const d = await res.json();
+
+    if (d.success) {
+      if (d.removed_count === 0) {
+        msg.innerHTML = '<span style="color:#059669;">✅ 未发现重复题目</span>';
+      } else {
+        msg.innerHTML = `<span style="color:#059669;">✅ 已删除 ${d.removed_count} 条重复题目，题库共 ${d.total} 题</span>`;
+        if (d.removed_items && d.removed_items.length > 0) {
+          const details = d.removed_items.slice(0, 10).map(r =>
+            `相似度${r.similarity}%：「${r.removed}」`
+          ).join('<br>');
+          msg.innerHTML += `<div style="margin-top:4px;font-size:.8rem;color:var(--text-muted);">${details}${d.removed_count > 10 ? '<br>...还有更多' : ''}</div>`;
+        }
+      }
+      loadBankInfo();
+      loadQuestionList();
+    } else {
+      msg.innerHTML = `<span style="color:#dc2626;">❌ ${escapeHtml(d.detail || '去重失败')}</span>`;
+    }
+  } catch (err) {
+    msg.innerHTML = `<span style="color:#dc2626;">❌ 请求失败: ${escapeHtml(err.message)}</span>`;
+  }
+}
+
+// ── 净化题库 ──
+async function cleanBank() {
+  if (!confirm('确定要净化题库吗？\n\n将删除以下内容：\n• Section标题行（如"一、单选题""三、判断题"等）\n• 无答案的题目\n\n建议先下载题库备份。')) return;
+
+  const msg = $('uploadMsg');
+  msg.innerHTML = '<span style="color:#d97706;">⏳ 正在净化...</span>';
+
+  try {
+    const res = await fetch(`${API}/clean-bank`, { method: 'POST' });
+    const d = await res.json();
+
+    if (d.success) {
+      if (d.removed_count === 0) {
+        msg.innerHTML = '<span style="color:#059669;">✅ 未发现需要净化的内容</span>';
+      } else {
+        msg.innerHTML = `<span style="color:#059669;">✅ 已删除 ${d.removed_count} 条，题库共 ${d.total} 题</span>`;
+        if (d.removed_items && d.removed_items.length > 0) {
+          const details = d.removed_items.slice(0, 20).map(r => escapeHtml(r)).join('<br>');
+          msg.innerHTML += `<div style="margin-top:4px;font-size:.8rem;color:var(--text-muted);">${details}</div>`;
+        }
+      }
+      loadBankInfo();
+      loadQuestionList();
+    } else {
+      msg.innerHTML = `<span style="color:#dc2626;">❌ ${escapeHtml(d.detail || '净化失败')}</span>`;
+    }
+  } catch (err) {
+    msg.innerHTML = `<span style="color:#dc2626;">❌ 请求失败: ${escapeHtml(err.message)}</span>`;
+  }
 }
 
 // ── 追加考试结果题目 ──
