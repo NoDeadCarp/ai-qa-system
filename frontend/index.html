@@ -700,7 +700,7 @@ function downloadBank() {
 
 // ── 去重 ──
 async function dedupBank() {
-  if (!confirm('确定要对题库进行去重吗？\n\n题目文本相似度 ≥ 90% 将被视为重复，保留第一条，删除后续重复项。\n\n建议先去重前下载题库备份。')) return;
+  if (!confirm('确定要对题库进行去重吗？\n\n题目文本相似度 ≥ 98% 将被视为重复，保留第一条，删除后续重复项。\n\n建议先去重前下载题库备份。')) return;
 
   const msg = $('uploadMsg');
   msg.innerHTML = '<span style="color:#d97706;">⏳ 正在去重...</span>';

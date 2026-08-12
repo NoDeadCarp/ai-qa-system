@@ -187,7 +187,7 @@ async def dedup_bank():
     from rapidfuzz import fuzz
     from matcher import _preprocess
 
-    DEDUP_THRESHOLD = 90.0
+    DEDUP_THRESHOLD = 98.0
 
     n = len(question_bank)
     removed: list[dict] = []
@@ -442,7 +442,25 @@ async def append_questions(request: AppendQuestionsRequest):
                         "选项E", "选项F", "选项G", "答案"])
 
         appended = 0
+        skipped = 0
+        from matcher import _preprocess
+        from rapidfuzz import fuzz
+
+        # 预处理已有题库题目文本用于去重比对
+        existing_texts = [_preprocess(q.question) for q in question_bank]
+
         for p in parsed:
+            # 去重：与已有题目比对，相似度 >= 90% 跳过
+            proc = _preprocess(p["question"])
+            is_dup = False
+            for existing in existing_texts:
+                if fuzz.ratio(proc, existing) >= 98:
+                    is_dup = True
+                    break
+            if is_dup:
+                skipped += 1
+                continue
+
             opt = p.get("options", {})
             ws.append([
                 p["question_type"],
@@ -457,6 +475,8 @@ async def append_questions(request: AppendQuestionsRequest):
                 p["answer"],
             ])
             appended += 1
+            # 新题目也加入去重集合，防止本次追加内部重复
+            existing_texts.append(proc)
 
         wb.save(str(target))
         wb.close()
@@ -468,12 +488,16 @@ async def append_questions(request: AppendQuestionsRequest):
         if backup.exists():
             backup.unlink()
 
-        logger.info("[追加] 成功追加 %d 题，题库共 %d 题", appended, total)
+        logger.info("[追加] 追加 %d 题，跳过 %d 题重复，题库共 %d 题", appended, skipped, total)
+        msg = f"成功追加 {appended} 题"
+        if skipped > 0:
+            msg += f"，跳过 {skipped} 题重复"
+        msg += f"，题库共 {total} 题"
         return AppendQuestionsResponse(
             success=True,
             appended=appended,
             total=total,
-            message=f"成功追加 {appended} 题，题库共 {total} 题",
+            message=msg,
         )
 
     except Exception as e:
