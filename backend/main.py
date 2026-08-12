@@ -189,33 +189,62 @@ async def dedup_bank():
 
     DEDUP_THRESHOLD = 98.0
 
-    n = len(question_bank)
-    removed: list[dict] = []
-    keep_indices: set[int] = set(range(n))
+    all_removed: list[dict] = []
+    current_bank = list(question_bank)
 
-    for i in range(n):
-        if i not in keep_indices:
-            continue
-        processed_i = _preprocess(question_bank[i].question)
-        for j in range(i + 1, n):
-            if j not in keep_indices:
+    def _has_answer(q) -> bool:
+        """判断题目是否有有效答案"""
+        return bool(q.answer and q.answer.strip() and q.answer != "未知")
+
+    # 循环直到没有新的重复被发现（保证幂等）
+    while True:
+        n = len(current_bank)
+        keep_indices: set[int] = set(range(n))
+        round_removed: list[dict] = []
+
+        for i in range(n):
+            if i not in keep_indices:
                 continue
-            processed_j = _preprocess(question_bank[j].question)
-            score = fuzz.ratio(processed_i, processed_j)
-            if score >= DEDUP_THRESHOLD:
-                removed.append({
-                    "kept": question_bank[i].question[:60],
-                    "removed": question_bank[j].question[:60],
-                    "similarity": score,
-                })
-                keep_indices.discard(j)
+            processed_i = _preprocess(current_bank[i].question)
+            for j in range(i + 1, n):
+                if j not in keep_indices:
+                    continue
+                processed_j = _preprocess(current_bank[j].question)
+                score = fuzz.ratio(processed_i, processed_j)
+                if score >= DEDUP_THRESHOLD:
+                    has_i = _has_answer(current_bank[i])
+                    has_j = _has_answer(current_bank[j])
+                    # 优先保留有答案的
+                    if not has_i and has_j:
+                        # i 无答案、j 有答案 → 删除 i，j 成为代表
+                        round_removed.append({
+                            "kept": current_bank[j].question[:60],
+                            "removed": current_bank[i].question[:60],
+                            "similarity": score,
+                        })
+                        keep_indices.discard(i)
+                        break  # i 已删除，跳出 j 循环
+                    else:
+                        # i 有答案 或 两者相同 → 删除 j
+                        round_removed.append({
+                            "kept": current_bank[i].question[:60],
+                            "removed": current_bank[j].question[:60],
+                            "similarity": score,
+                        })
+                        keep_indices.discard(j)
 
-    dup_count = len(removed)
+        if not round_removed:
+            break
+
+        all_removed.extend(round_removed)
+        current_bank = [current_bank[i] for i in sorted(keep_indices)]
+
+    dup_count = len(all_removed)
     if dup_count == 0:
-        return {"success": True, "removed_count": 0, "total": n, "removed_items": []}
+        return {"success": True, "removed_count": 0, "total": len(question_bank), "removed_items": []}
 
     # 保留未被标记为重复的题目
-    kept_items = [question_bank[i] for i in sorted(keep_indices)]
+    kept_items = current_bank
 
     # 重写 xlsx
     from openpyxl import Workbook, load_workbook
@@ -250,7 +279,7 @@ async def dedup_bank():
             "success": True,
             "removed_count": dup_count,
             "total": total,
-            "removed_items": removed,
+            "removed_items": all_removed,
         }
     except Exception as e:
         if backup.exists():
