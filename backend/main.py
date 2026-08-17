@@ -17,7 +17,7 @@ from fastapi import FastAPI, HTTPException, Request, UploadFile, File
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 
-from loader import load_question_bank
+from loader import load_question_bank, is_structured_bank
 from matcher import match_question, remap_answer
 from ocr_cleaner import clean_ocr_text, extract_options
 from converter import convert_xlsx, parse_exam_result, is_section_header
@@ -187,7 +187,7 @@ async def dedup_bank():
     from rapidfuzz import fuzz
     from matcher import _preprocess
 
-    DEDUP_THRESHOLD = 98.0
+    DEDUP_THRESHOLD = 100.0
 
     all_removed: list[dict] = []
     current_bank = list(question_bank)
@@ -377,10 +377,9 @@ async def upload_bank(file: UploadFile = File(...)):
         shutil.copyfileobj(file.file, f)
 
     try:
-        # 先尝试直接加载（已结构化格式）
-        try:
+        # 表头检测：结构化文件直接加载，单列文件走转换
+        if is_structured_bank(str(tmp_path)):
             count = _reload_bank(tmp_path)
-            # 成功，移动为正式文件（覆盖本地题库）
             final_path = DATA_DIR / "converted_bank.xlsx"
             shutil.move(str(tmp_path), str(final_path))
             _active_bank_file = final_path.name
@@ -392,10 +391,8 @@ async def upload_bank(file: UploadFile = File(...)):
                 "converted": False,
                 "message": f"题库已加载，共 {count} 题",
             }
-        except Exception:
-            pass  # 直接加载失败，尝试转换
 
-        # 转换单列格式
+        # 单列格式转换
         converted_path = DATA_DIR / "converted_bank.xlsx"
         ok, skip, warnings = convert_xlsx(str(tmp_path), str(converted_path))
         count = _reload_bank(converted_path)
@@ -483,7 +480,7 @@ async def append_questions(request: AppendQuestionsRequest):
             proc = _preprocess(p["question"])
             is_dup = False
             for existing in existing_texts:
-                if fuzz.ratio(proc, existing) >= 98:
+                if fuzz.ratio(proc, existing) >= 100:
                     is_dup = True
                     break
             if is_dup:

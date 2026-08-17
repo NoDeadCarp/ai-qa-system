@@ -61,6 +61,30 @@ def _detect_column_map(headers: list[str]) -> dict[str, int]:
     return col_map
 
 
+def is_structured_bank(file_path: str) -> bool:
+    """
+    检测 xlsx 文件是否为已结构化的题库格式。
+
+    判断标准：第一行表头中能识别出「题目」和「答案」两列。
+    返回 True 表示可直接加载；False 表示可能是单列格式，需要转换。
+    """
+    path = Path(file_path)
+    if not path.exists():
+        return False
+
+    wb = load_workbook(path, read_only=True, data_only=True)
+    ws = wb.active
+    rows = list(ws.iter_rows(values_only=True))
+    wb.close()
+
+    if not rows:
+        return False
+
+    headers = [str(cell) if cell is not None else "" for cell in rows[0]]
+    col_map = _detect_column_map(headers)
+    return "question" in col_map and "answer" in col_map
+
+
 def load_question_bank(file_path: str) -> list[QuestionItem]:
     """
     加载 xlsx 题库文件，解析为 QuestionItem 列表。
