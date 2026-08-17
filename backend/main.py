@@ -379,10 +379,9 @@ async def upload_bank(file: UploadFile = File(...)):
     try:
         # 表头检测：结构化文件直接加载，单列文件走转换
         if is_structured_bank(str(tmp_path)):
-            count = _reload_bank(tmp_path)
             final_path = DATA_DIR / "converted_bank.xlsx"
             shutil.move(str(tmp_path), str(final_path))
-            _active_bank_file = final_path.name
+            count = _reload_bank(final_path)  # 移动后再加载，确保 _current_bank_path 指向最终文件
             logger.info("[上传] 直接加载成功: %s → %s (%d 题)", file.filename, final_path.name, count)
             return {
                 "success": True,
