@@ -190,6 +190,16 @@ def remap_answer(
             continue
         processed_bank = _preprocess(bank_text)
 
+        # ── ① 恒等映射优先 ──
+        #   题库 X 与屏幕 X 文本匹配时直接 X→X，不再全局择优。
+        #   避免选项文本重复（如 A 和 E 都是"到期换卡"）时，
+        #   原本顺序未变的选项被错误地映射到另一个同内容的标签上。
+        same_text = screen_options.get(bank_label, "")
+        if same_text and fuzz.ratio(processed_bank, _preprocess(same_text)) >= 60:
+            mapping[bank_label] = bank_label
+            continue
+
+        # ── ② 同名标签对不上，走全局择优 ──
         best_label = ""
         best_score = 0.0
         for screen_label, screen_text in screen_options.items():
