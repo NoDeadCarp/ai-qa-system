@@ -190,30 +190,30 @@ def remap_answer(
             continue
         processed_bank = _preprocess(bank_text)
 
-        # ── ① 恒等映射优先 ──
-        #   题库 X 与屏幕 X 文本匹配时直接 X→X，不再全局择优。
-        #   避免选项文本重复（如 A 和 E 都是"到期换卡"）时，
-        #   原本顺序未变的选项被错误地映射到另一个同内容的标签上。
-        same_text = screen_options.get(bank_label, "")
-        if same_text and fuzz.ratio(processed_bank, _preprocess(same_text)) >= 60:
-            mapping[bank_label] = bank_label
-            continue
-
-        # ── ② 同名标签对不上，走全局择优 ──
-        best_label = ""
+        # 全局择优，并记录所有达到最高分的屏幕标签
         best_score = 0.0
+        best_labels: list[str] = []
         for screen_label, screen_text in screen_options.items():
             if not screen_text:
                 continue
-            processed_screen = _preprocess(screen_text)
-            score = fuzz.ratio(processed_bank, processed_screen)
+            score = fuzz.ratio(processed_bank, _preprocess(screen_text))
             if score > best_score:
                 best_score = score
-                best_label = screen_label
+                best_labels = [screen_label]
+            elif score == best_score:
+                best_labels.append(screen_label)
 
         # 阈值 60%：低于此值认为匹配不可靠，放弃
-        if best_score >= 60:
-            mapping[bank_label] = best_label
+        if best_score < 60:
+            continue
+
+        # 同分时优先保留原标签（恒等映射）：
+        #   选项文本重复时（如 A 和 E 都是"到期换卡"），避免顺序本来
+        #   没变的选项被另一个同内容的标签抢走。
+        # 只在"同分"时恒等，不能无条件恒等 —— 否则相似但不同的选项
+        #   （如"指定一名"/"指定二名"，相似度 87.5）会被误判为未乱序，
+        #   导致答案不做修正。
+        mapping[bank_label] = bank_label if bank_label in best_labels else best_labels[0]
 
     if not mapping:
         return bank_answer, ""
